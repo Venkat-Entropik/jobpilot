@@ -1,0 +1,274 @@
+// JobPilot AI — database schema. PostgreSQL is the source of truth for all
+// profile, preference, job, status and automation configuration.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "linux-musl-arm64-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum JobStatus {
+  DISCOVERED
+  SHORTLISTED
+  APPLIED
+  INTERVIEW
+  OFFER
+  REJECTED
+}
+
+enum WorkMode {
+  REMOTE
+  HYBRID
+  ONSITE
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  FREELANCE
+}
+
+enum RunStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+}
+
+enum RunTrigger {
+  MANUAL
+  SCHEDULE
+}
+
+enum LogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
+
+/// Singleton row (id = "default").
+model CandidateProfile {
+  id                 String   @id @default("default")
+  fullName           String   @default("")
+  email              String   @default("")
+  phone              String   @default("")
+  summary            String   @default("")
+  yearsExperience    Float?
+  currentDesignation String   @default("")
+  skills             String[] @default([])
+  /// [{ institution, degree, field, startYear, endYear }]
+  education          Json     @default("[]")
+  /// [{ company, title, startDate, endDate, current, description }]
+  workExperience     Json     @default("[]")
+  /// [{ name, url, description, technologies }]
+  projects           Json     @default("[]")
+  updatedAt          DateTime @updatedAt
+}
+
+model Resume {
+  id        String   @id @default(cuid())
+  name      String
+  fileName  String?
+  mimeType  String?
+  sizeBytes Int?
+  fileData  Bytes?
+  /// Editable plain text used for AI scoring and cover letters.
+  text      String   @default("")
+  isActive  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Singleton row (id = "default").
+model JobPreferences {
+  id                           String           @id @default("default")
+  titles                       String[]         @default([])
+  skills                       String[]         @default([])
+  keywords                     String[]         @default([])
+  locations                    String[]         @default([])
+  workModes                    WorkMode[]       @default([])
+  employmentTypes              EmploymentType[] @default([])
+  minExperience                Int?
+  maxExperience                Int?
+  minSalary                    Int?
+  maxSalary                    Int?
+  salaryCurrency               String           @default("USD")
+  includeCompanies             String[]         @default([])
+  excludeCompanies             String[]         @default([])
+  restrictToIncludedCompanies  Boolean          @default(false)
+  postedWithinDays             Int              @default(14)
+  /// Canonical match-score threshold (also exposed via AI settings).
+  minMatchScore                Int              @default(70)
+  updatedAt                    DateTime         @updatedAt
+}
+
+model SourceConfig {
+  key             String    @id
+  enabled         Boolean   @default(false)
+  /// Non-secret, source-specific settings (e.g. country for Adzuna).
+  settings        Json      @default("{}")
+  lastAttemptAt   DateTime?
+  lastSuccessAt   DateTime?
+  lastFetchCount  Int?
+  lastError       String?
+  lastErrorAt     DateTime?
+  updatedAt       DateTime  @updatedAt
+}
+
+/// Encrypted credentials (AES-256-GCM). Never returned to the frontend.
+model Credential {
+  key             String    @id
+  payload         String
+  /// Masked hints per secret field, e.g. { apiKey: "••••ab12" }.
+  hints           Json      @default("{}")
+  lastTestedAt    DateTime?
+  lastTestOk      Boolean?
+  lastTestMessage String?
+  updatedAt       DateTime  @updatedAt
+}
+
+/// Singleton row (id = "default").
+model AiSettings {
+  id                         String   @id @default("default")
+  provider                   String   @default("openai")
+  model                      String   @default("gpt-4o-mini")
+  /// [{ key, label, weight, description }]
+  scoringCriteria            Json     @default("[]")
+  coverLetterWordLimit       Int      @default(250)
+  coverLetterInstructions    String   @default("")
+  recruiterMessageEnabled    Boolean  @default(false)
+  recruiterMessageInstructions String @default("")
+  scoringSystemPrompt        String   @default("")
+  coverLetterSystemPrompt    String   @default("")
+  recruiterSystemPrompt      String   @default("")
+  updatedAt                  DateTime @updatedAt
+}
+
+/// Singleton row (id = "default").
+model AutomationSettings {
+  id                  String   @id @default("default")
+  enabled             Boolean  @default(false)
+  dailyTime           String   @default("09:00")
+  timezone            String   @default("UTC")
+  maxJobsPerRun       Int      @default(50)
+  retryAttempts       Int      @default(2)
+  retryBackoffSeconds Int      @default(30)
+  /// Local date (YYYY-MM-DD in the configured timezone) of the last scheduled run.
+  lastScheduledDate   String?
+  updatedAt           DateTime @updatedAt
+}
+
+/// Singleton row (id = "default").
+model AppSettings {
+  id             String   @id @default("default")
+  theme          String   @default("system")
+  itemsPerPage   Int      @default(20)
+  compactMode    Boolean  @default(false)
+  updatedAt      DateTime @updatedAt
+}
+
+model Job {
+  id              String          @id @default(cuid())
+  source          String
+  externalId      String
+  title           String
+  company         String
+  location        String?
+  workMode        WorkMode?
+  employmentType  EmploymentType?
+  description     String          @default("")
+  url             String
+  salaryMin       Int?
+  salaryMax       Int?
+  salaryCurrency  String?
+  experienceMin   Int?
+  experienceMax   Int?
+  postedAt        DateTime?
+  tags            String[]        @default([])
+
+  status          JobStatus       @default(DISCOVERED)
+  notes           String?
+
+  matchScore      Int?
+  scoreBreakdown  Json?
+  matchedSkills   String[]        @default([])
+  missingSkills   String[]        @default([])
+  matchReason     String?
+  /// "ai" or "heuristic"
+  scoredBy        String?
+  scoredAt        DateTime?
+
+  coverLetter     String?
+  recruiterMessage String?
+  coverLetterAt   DateTime?
+
+  isDemo          Boolean         @default(false)
+  sheetsSyncedAt  DateTime?
+  runId           String?
+  discoveredAt    DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  history         JobStatusHistory[]
+
+  @@unique([source, externalId])
+  @@index([status])
+  @@index([matchScore])
+  @@index([discoveredAt])
+  @@index([isDemo])
+}
+
+model JobStatusHistory {
+  id         String     @id @default(cuid())
+  jobId      String
+  job        Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  fromStatus JobStatus?
+  toStatus   JobStatus
+  note       String?
+  actor      String     @default("user")
+  createdAt  DateTime   @default(now())
+
+  @@index([jobId])
+}
+
+model Run {
+  id               String     @id @default(cuid())
+  status           RunStatus  @default(QUEUED)
+  trigger          RunTrigger @default(MANUAL)
+  n8nExecutionId   String?
+  /// "n8n" or "local"
+  engine           String     @default("n8n")
+  stats            Json       @default("{}")
+  error            String?
+  startedAt        DateTime   @default(now())
+  finishedAt       DateTime?
+  logs             RunLog[]
+
+  @@index([startedAt])
+}
+
+model RunLog {
+  id        Int      @id @default(autoincrement())
+  runId     String
+  run       Run      @relation(fields: [runId], references: [id], onDelete: Cascade)
+  level     LogLevel @default(INFO)
+  message   String
+  source    String?
+  createdAt DateTime @default(now())
+
+  @@index([runId])
+}
